@@ -16,7 +16,7 @@ vim.api.nvim_create_autocmd("FileType", {
 vim.opt.encoding = "UTF-8"
 vim.opt.mouse = "a"
 vim.opt.title = true
-vim.opt.ttimeoutlen = 0
+vim.opt.ttimeoutlen = 10 -- 0 にするとマルチバイト/bracketed paste が壊れ貼り付けが文字化けする
 vim.opt.showmatch = true
 vim.opt.inccommand = "split"
 vim.o.swapfile = false
