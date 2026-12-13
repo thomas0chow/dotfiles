@@ -19,10 +19,26 @@ local GAME_NAMES = {
   ["LeagueofLegends"] = true,
 }
 
+-- Target geometry only. freq/depth are resolved against the display's actual
+-- mode list at switch time -- setMode() requires them as numbers and throws a
+-- type error on nil, so they must never be left unset.
+--
+-- Set freq here to force a refresh rate, but note that advertised !=
+-- deliverable: this panel lists modes up to 144Hz, yet 3840x2160@144 made it
+-- drop to "looking for signal". By default resolveMode() never asks the link
+-- for more bandwidth than it is already carrying.
 local GAME_MODE = { w = 1920, h = 1080, scale = 1 }
 
 local savedMode = nil
 local running = {}
+
+-- The display to switch. NOT hs.screen.mainScreen() -- in Hammerspoon that is
+-- the screen holding the focused window, so launching the game from the laptop
+-- screen would resize the wrong display. primaryScreen() is the one with the
+-- menu bar, which is what "main display" means in System Settings.
+local function targetScreen()
+  return hs.screen.primaryScreen()
+end
 
 local function isGame(app, name)
   if app then
@@ -33,19 +49,60 @@ local function isGame(app, name)
   return nil
 end
 
-local function apply(mode)
-  local screen = hs.screen.mainScreen()
-  if not screen then return false end
-  local ok = screen:setMode(mode.w, mode.h, mode.scale, mode.freq, mode.depth)
-  if not ok then
-    hs.alert.show(string.format("gameres: no %dx%d@%dx mode on %s",
-      mode.w, mode.h, mode.scale, screen:name()))
+-- Fill in freq/depth for a desired geometry from what the display actually
+-- offers. Prefers the refresh rate currently in use, so switching resolution
+-- never increases the bandwidth demand on the cable.
+local function resolveMode(screen, want)
+  local cur = screen:currentMode()
+  local cands = {}
+  for _, m in pairs(screen:availableModes()) do
+    if m.w == want.w and m.h == want.h and (m.scale or 1) == want.scale then
+      table.insert(cands, m)
+    end
   end
-  return ok
+  if #cands == 0 then return nil end
+
+  local wantFreq = want.freq or cur.freq
+  local wantDepth = want.depth or cur.depth
+
+  for _, m in ipairs(cands) do
+    if m.freq == wantFreq and m.depth == wantDepth then return m end
+  end
+
+  table.sort(cands, function(a, b) return a.freq > b.freq end)
+  for _, m in ipairs(cands) do
+    if m.freq <= wantFreq then return m end
+  end
+  return cands[#cands]
 end
 
-local function enterGameMode()
-  local screen = hs.screen.mainScreen()
+local function apply(want)
+  local screen = targetScreen()
+  if not screen then return false end
+
+  -- A mode captured from currentMode() is already complete; a target geometry
+  -- is not.
+  local mode = (want.freq and want.depth) and want or resolveMode(screen, want)
+  if not mode then
+    hs.alert.show(string.format("gameres: no %dx%d@%sx mode on %s",
+      want.w, want.h, tostring(want.scale), screen:name()))
+    return false
+  end
+
+  -- setMode throws on bad argument types, and this runs inside a timer
+  -- callback where a raw error would vanish into the console.
+  local called, ok = pcall(screen.setMode, screen,
+    mode.w, mode.h, mode.scale, mode.freq, mode.depth)
+  if not called or not ok then
+    hs.alert.show(string.format("gameres: failed to set %dx%d@%sx %sHz on %s",
+      mode.w, mode.h, tostring(mode.scale), tostring(mode.freq), screen:name()))
+    return false
+  end
+  return true
+end
+
+function M.enterGameMode()
+  local screen = targetScreen()
   if not screen then return end
   if not savedMode then
     savedMode = screen:currentMode()
@@ -53,10 +110,24 @@ local function enterGameMode()
   apply(GAME_MODE)
 end
 
-local function restore()
+function M.restore()
   if not savedMode then return end
   apply(savedMode)
   savedMode = nil
+end
+
+-- Register an extra bundle ID / process name to treat as a game. Mainly for
+-- testing the watcher wiring without launching an actual game.
+function M.addGame(bundleID, procName)
+  GAMES[bundleID] = true
+  if procName then GAME_NAMES[procName] = true end
+end
+
+function M.removeGame(bundleID, procName)
+  GAMES[bundleID] = nil
+  if procName then GAME_NAMES[procName] = nil end
+  running[bundleID] = nil
+  if procName then running[procName] = nil end
 end
 
 local function onAppEvent(name, event, app)
@@ -68,11 +139,11 @@ local function onAppEvent(name, event, app)
     -- Let the game finish bringing up its own window before yanking the mode
     -- out from under it.
     hs.timer.doAfter(2, function()
-      if running[key] then enterGameMode() end
+      if running[key] then M.enterGameMode() end
     end)
   elseif event == hs.application.watcher.terminated then
     running[key] = nil
-    if next(running) == nil then restore() end
+    if next(running) == nil then M.restore() end
   end
 end
 
@@ -93,7 +164,7 @@ end
 -- Debug helper: `hs.loadSpoon` style introspection of what the main display
 -- actually supports. Run from the Hammerspoon console: require("gameres").modes()
 function M.modes()
-  local screen = hs.screen.mainScreen()
+  local screen = targetScreen()
   print("main display: " .. screen:name())
   print("current: " .. hs.inspect(screen:currentMode()))
   for _, m in pairs(screen:availableModes()) do
