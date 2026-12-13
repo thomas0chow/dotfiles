@@ -23,11 +23,14 @@ local GAME_NAMES = {
 -- mode list at switch time -- setMode() requires them as numbers and throws a
 -- type error on nil, so they must never be left unset.
 --
--- Set freq here to force a refresh rate, but note that advertised !=
--- deliverable: this panel lists modes up to 144Hz, yet 3840x2160@144 made it
--- drop to "looking for signal". By default resolveMode() never asks the link
--- for more bandwidth than it is already carrying.
-local GAME_MODE = { w = 1920, h = 1080, scale = 1 }
+-- freq 144 is an explicit opt-in that overrides resolveMode()'s default of
+-- never exceeding the refresh already in use. It is safe here on bandwidth
+-- grounds: 1920x1080@144 is ~299 Mpx/s against the ~498 Mpx/s the link
+-- already carries for the 3840x2160@60 desktop mode. Note that 3840x2160@144
+-- is advertised by this panel but NOT deliverable -- it drops the monitor to
+-- "looking for signal" -- so do not raise the resolution and the refresh
+-- together.
+local GAME_MODE = { w = 1920, h = 1080, scale = 1, freq = 144 }
 
 -- Where the display goes whenever no game is running: a HiDPI scaled mode, so
 -- the panel is still driven at 3840x2160@60 but the UI renders at 2x and text
