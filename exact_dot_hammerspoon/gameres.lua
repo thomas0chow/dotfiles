@@ -1,9 +1,9 @@
--- Switch the main display to a game-friendly mode while a game is running,
--- then restore whatever mode was active before.
+-- Switch the main display between two explicit modes: a HiDPI scaled desktop
+-- mode, and native 1080p while a game is running.
 --
--- Why: the Samsung is a 4K panel running HiDPI "looks like 1920x1080" (scale 2),
--- so the GPU actually renders 3840x2160. Dropping to native 1920x1080 @ scale 1
--- cuts the pixel count 4x for the duration of the match.
+-- The desktop mode renders a 5120x2880 framebuffer to drive 3840x2160; game
+-- mode renders exactly 1920x1080. That is the point -- it is a large drop in
+-- what the GPU has to push for the duration of the match.
 
 local M = {}
 
@@ -29,7 +29,16 @@ local GAME_NAMES = {
 -- for more bandwidth than it is already carrying.
 local GAME_MODE = { w = 1920, h = 1080, scale = 1 }
 
-local savedMode = nil
+-- Where the display goes whenever no game is running: a HiDPI scaled mode, so
+-- the panel is still driven at 3840x2160@60 but the UI renders at 2x and text
+-- stays readable. Native 3840x2160 at scale 1 is the same signal and makes
+-- everything far too small on a 27" panel.
+--
+-- freq is pinned at 60 because 4K is where the link runs out of headroom: this
+-- panel advertises 3840x2160@144 but cannot deliver it over this cable, and
+-- selecting it dropped the monitor to "looking for signal".
+local DESKTOP_MODE = { w = 2560, h = 1440, scale = 2, freq = 60 }
+
 local running = {}
 
 -- The display to switch. NOT hs.screen.mainScreen() -- in Hammerspoon that is
@@ -102,18 +111,20 @@ local function apply(want)
 end
 
 function M.enterGameMode()
-  local screen = targetScreen()
-  if not screen then return end
-  if not savedMode then
-    savedMode = screen:currentMode()
-  end
-  apply(GAME_MODE)
+  return apply(GAME_MODE)
 end
 
+-- Named restore() for history, but it is not a restore: it always goes to
+-- DESKTOP_MODE rather than to whatever happened to be set before the game
+-- launched. That makes the non-game state deterministic -- if a match is
+-- interrupted, or Hammerspoon reloads mid-game, the display still ends up at
+-- 4K rather than stuck in 1080p.
 function M.restore()
-  if not savedMode then return end
-  apply(savedMode)
-  savedMode = nil
+  return apply(DESKTOP_MODE)
+end
+
+function M.desktopMode()
+  return apply(DESKTOP_MODE)
 end
 
 -- Register an extra bundle ID / process name to treat as a game. Mainly for
